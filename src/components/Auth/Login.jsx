@@ -179,7 +179,7 @@ export default function Login({
       if (!response.ok) {
         throw new Error(data.message || "Invalid OTP code. Please try again.");
       }
-
+      
       completeLoginSession(data);
     } catch (error) {
       toast.error(error.message || "Failed to verify OTP code.");
