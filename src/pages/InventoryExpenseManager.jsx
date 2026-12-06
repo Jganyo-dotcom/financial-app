@@ -48,6 +48,7 @@ export default function InventoryExpenseManager() {
   const [isAddExpenseOpen, setIsAddExpenseOpen] = useState(false);
   const [isDeleteOpen, setIsDeleteOpen] = useState(false);
   const [isReverseExpenseOpen, setIsReverseExpenseOpen] = useState(false);
+  const [isDetailsOpen, setIsDetailsOpen] = useState(false);
 
   // Selected Product & Expense for Modals
   const [selectedProduct, setSelectedProduct] = useState(null);
@@ -55,7 +56,7 @@ export default function InventoryExpenseManager() {
 
   // Restock Input
   const [restockQty, setRestockQty] = useState("");
-  const [restockType, setRestockType] = useState("Piece"); // ✨ NEW STATE FIELD: "Piece" or "Pack"
+  const [restockType, setRestockType] = useState("Piece");
 
   // Edit Product Form State
   const [editName, setEditName] = useState("");
@@ -63,7 +64,7 @@ export default function InventoryExpenseManager() {
   const [editCostPrice, setEditCostPrice] = useState("");
   const [editUnitPrice, setEditUnitPrice] = useState("");
   const [editStockQuantity, setEditStockQuantity] = useState("");
-  const [editPackSellingPrice, setEditPackSellingPrice] = useState(""); // ✨ NEW STATE FIELD
+  const [editPackSellingPrice, setEditPackSellingPrice] = useState("");
   const [editLowStockThreshold, setEditLowStockThreshold] = useState("10");
   const [isSaving, setIsSaving] = useState(false);
 
@@ -115,6 +116,12 @@ export default function InventoryExpenseManager() {
     }
   };
 
+  // Helper to open Read-Only Product Details Modal
+  const handleOpenDetailsModal = (p) => {
+    setSelectedProduct(p);
+    setIsDetailsOpen(true);
+  };
+
   // Helper to open Edit Modal with populated data
   const handleOpenEditModal = (p) => {
     setSelectedProduct(p);
@@ -122,12 +129,9 @@ export default function InventoryExpenseManager() {
     setEditCategory(p.category || "Hardware");
     setEditCostPrice(p.costPrice !== undefined ? p.costPrice : "");
     setEditUnitPrice(p.unitPrice !== undefined ? p.unitPrice : "");
-
-    // ✨ NEW: Auto-fills the wholesale pack price state from the selected product object
     setEditPackSellingPrice(
       p.packSellingPrice !== undefined ? p.packSellingPrice : "",
     );
-
     setEditStockQuantity(p.stockQuantity !== undefined ? p.stockQuantity : "");
     setEditLowStockThreshold(
       p.lowStockThreshold !== undefined ? p.lowStockThreshold : 10,
@@ -146,14 +150,13 @@ export default function InventoryExpenseManager() {
     const rawQty = parseInt(restockQty, 10) || 0;
     const unitsInPack = parseInt(selectedProduct.unitsPerPack, 10) || 1;
 
-    // 🔄 Calculate total single units to send to the backend patch router
     const finalAddedStock =
       restockType === "Pack" ? rawQty * unitsInPack : rawQty;
 
     try {
       const res = await request(`/products/${productId}/restock`, {
         method: "PATCH",
-        body: JSON.stringify({ addedQuantity: finalAddedStock }), // Sends the computed single unit count
+        body: JSON.stringify({ addedQuantity: finalAddedStock }),
       });
 
       const updatedProduct = res.product || res;
@@ -166,7 +169,7 @@ export default function InventoryExpenseManager() {
       setIsSaving(false);
       setIsRestockOpen(false);
       setRestockQty("");
-      setRestockType("Piece"); // Reset back to default standard selection tier
+      setRestockType("Piece");
       setSelectedProduct(null);
     } catch (error) {
       setIsSaving(false);
@@ -176,7 +179,6 @@ export default function InventoryExpenseManager() {
   };
 
   // 2. Update Product Details (PATCH /products/:productId/price)
-
   const handleEditProductSubmit = async (e) => {
     e.preventDefault();
     setIsSaving(true);
@@ -189,7 +191,7 @@ export default function InventoryExpenseManager() {
       category: editCategory,
       costPrice: parseFloat(editCostPrice) || 0,
       unitPrice: parseFloat(editUnitPrice) || 0,
-      packSellingPrice: parseFloat(editPackSellingPrice) || 0, // ✨ NEW: Maps straight to the updated backend router model
+      packSellingPrice: parseFloat(editPackSellingPrice) || 0,
       stockQuantity: parseInt(editStockQuantity) || 0,
       lowStockThreshold: parseInt(editLowStockThreshold) || 10,
     };
@@ -277,7 +279,7 @@ export default function InventoryExpenseManager() {
       console.error("Error adding expense:", error);
       toast.error(error.message || "Failed to log expense");
     } finally {
-      setIsSaving(false); // 2. Turn off loading regardless of success/error
+      setIsSaving(false);
     }
   };
 
@@ -303,7 +305,7 @@ export default function InventoryExpenseManager() {
       console.error("Error reversing expense:", error);
       toast.error(error.message || "Failed to reverse expense");
     } finally {
-      setIsSaving(false); // 2. Turn off loading regardless of success/error
+      setIsSaving(false);
     }
   };
 
@@ -333,8 +335,96 @@ export default function InventoryExpenseManager() {
     );
   });
 
+  // Helper to format dates safely
+  const formatDateTime = (value) => {
+    if (!value) return "—";
+    const parsed = new Date(value);
+    if (Number.isNaN(parsed.getTime())) return String(value);
+    return parsed.toLocaleString();
+  };
+
   return (
     <div className="manager-page">
+      {/* Slide-Up Bottom Sheet Animation */}
+      <style>{`
+        @keyframes slideUpSheet {
+          from {
+            transform: translateY(100%);
+            opacity: 0.4;
+          }
+          to {
+            transform: translateY(0);
+            opacity: 1;
+          }
+        }
+        .bottom-sheet-backdrop {
+          position: fixed;
+          inset: 0;
+          background: rgba(2, 6, 23, 0.72);
+          backdrop-filter: blur(3px);
+          z-index: 60;
+          display: flex;
+          align-items: flex-end;
+          justify-content: center;
+        }
+        .bottom-sheet-panel {
+          width: 100%;
+          max-width: 720px;
+          max-height: 85vh;
+          overflow-y: auto;
+          background: #0f172a;
+          color: #f8fafc;
+          border-top-left-radius: 20px;
+          border-top-right-radius: 20px;
+          border: 1px solid #1e293b;
+          border-bottom: none;
+          padding: 20px 24px 28px;
+          box-shadow: 0 -12px 40px rgba(0, 0, 0, 0.55);
+          animation: slideUpSheet 0.28s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+        }
+        .sheet-handle {
+          width: 44px;
+          height: 5px;
+          border-radius: 999px;
+          background: #334155;
+          margin: 0 auto 14px;
+        }
+        .clickable-product-name {
+          cursor: pointer;
+          text-decoration: underline;
+          text-decoration-style: dotted;
+          text-underline-offset: 3px;
+          transition: color 0.15s ease;
+        }
+        .clickable-product-name:hover {
+          color: #38bdf8;
+        }
+        .detail-grid {
+          display: grid;
+          grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+          gap: 12px;
+          margin-top: 14px;
+        }
+        .detail-tile {
+          background: #1e293b;
+          border: 1px solid #334155;
+          border-radius: 12px;
+          padding: 12px 14px;
+        }
+        .detail-tile-label {
+          font-size: 0.75rem;
+          color: #94a3b8;
+          display: block;
+          margin-bottom: 4px;
+        }
+        .detail-tile-value {
+          font-size: 0.98rem;
+          font-weight: 600;
+          color: #f1f5f9;
+          word-break: break-word;
+        }
+      `}</style>
+
       {/* Page Header */}
       <header className="page-header">
         <div>
@@ -484,7 +574,13 @@ export default function InventoryExpenseManager() {
                       return (
                         <tr key={key}>
                           <td>
-                            <span className="item-name">{p.name}</span>
+                            <span
+                              className="item-name clickable-product-name"
+                              title="Click to view full product details"
+                              onClick={() => handleOpenDetailsModal(p)}
+                            >
+                              {p.name}
+                            </span>
                             <span className="item-code">{displayCode}</span>
                           </td>
                           <td>
@@ -616,7 +712,162 @@ export default function InventoryExpenseManager() {
         </>
       )}
 
-      {/* ================= MODAL 1: RESTOCK PRODUCT ================= */}
+      {/* ================= SLIDE-UP BOTTOM SHEET: PRODUCT DETAILS (READ-ONLY) ================= */}
+      {isDetailsOpen && selectedProduct && (
+        <div
+          className="bottom-sheet-backdrop"
+          onClick={() => setIsDetailsOpen(false)}
+        >
+          <div
+            className="bottom-sheet-panel"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="sheet-handle" />
+            <div className="modal-header">
+              <div className="modal-title-group">
+                <Package size={18} className="title-icon" />
+                <div>
+                  <h3 style={{ margin: 0 }}>{selectedProduct.name}</h3>
+                  <small style={{ color: "#94a3b8" }}>
+                    Read-Only Product Overview •{" "}
+                    {selectedProduct.productCode ||
+                      selectedProduct.sku ||
+                      selectedProduct._id}
+                  </small>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="close-drawer-btn"
+                onClick={() => setIsDetailsOpen(false)}
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="detail-grid">
+              <div className="detail-tile">
+                <span className="detail-tile-label">Category</span>
+                <span className="detail-tile-value">
+                  {selectedProduct.category || "Any"}
+                </span>
+              </div>
+
+              <div className="detail-tile">
+                <span className="detail-tile-label">Stock Quantity</span>
+                <span className="detail-tile-value">
+                  {selectedProduct.stockQuantity ?? 0} units
+                </span>
+              </div>
+
+              <div className="detail-tile">
+                <span className="detail-tile-label">Low Stock Threshold</span>
+                <span className="detail-tile-value">
+                  {selectedProduct.lowStockThreshold ?? 10} units
+                </span>
+              </div>
+
+              <div className="detail-tile">
+                <span className="detail-tile-label">Packs Purchased</span>
+                <span className="detail-tile-value">
+                  {selectedProduct.packsPurchased ?? 0} packs
+                </span>
+              </div>
+
+              <div className="detail-tile">
+                <span className="detail-tile-label">Units per Pack</span>
+                <span className="detail-tile-value">
+                  {selectedProduct.unitsPerPack ?? 1} units / pack
+                </span>
+              </div>
+
+              <div className="detail-tile">
+                <span className="detail-tile-label">Unit Cost Price</span>
+                <span className="detail-tile-value">
+                  GHC {Number(selectedProduct.costPrice || 0).toFixed(2)}
+                </span>
+              </div>
+
+              <div className="detail-tile">
+                <span className="detail-tile-label">Cost Price per Pack</span>
+                <span className="detail-tile-value">
+                  GHC {Number(selectedProduct.costPricePerPack || 0).toFixed(2)}
+                </span>
+              </div>
+
+              <div className="detail-tile">
+                <span className="detail-tile-label">Single Selling Price</span>
+                <span className="detail-tile-value">
+                  GHC {Number(selectedProduct.unitPrice || 0).toFixed(2)}
+                </span>
+              </div>
+
+              <div className="detail-tile">
+                <span className="detail-tile-label">Standard Pack Price</span>
+                <span className="detail-tile-value">
+                  GHC {Number(selectedProduct.packSellingPrice || 0).toFixed(2)}
+                </span>
+              </div>
+
+              <div className="detail-tile">
+                <span className="detail-tile-label">
+                  Discount Pack Selling Price
+                </span>
+                <span className="detail-tile-value">
+                  GHC{" "}
+                  {Number(
+                    selectedProduct.discountPackSellingPrice || 0,
+                  ).toFixed(2)}
+                </span>
+              </div>
+
+              <div className="detail-tile">
+                <span className="detail-tile-label">
+                  Discount Count (Min Packs)
+                </span>
+                <span className="detail-tile-value">
+                  {selectedProduct.discountCount !== null &&
+                  selectedProduct.discountCount !== undefined
+                    ? `${selectedProduct.discountCount} packs`
+                    : "None (0)"}
+                </span>
+              </div>
+
+              <div className="detail-tile">
+                <span className="detail-tile-label">Expected Profit</span>
+                <span className="detail-tile-value positive-text">
+                  +GHC {Number(selectedProduct.expectedProfit || 0).toFixed(2)}
+                </span>
+              </div>
+
+              <div className="detail-tile">
+                <span className="detail-tile-label">Created At</span>
+                <span className="detail-tile-value">
+                  {formatDateTime(selectedProduct.createdAt)}
+                </span>
+              </div>
+
+              <div className="detail-tile">
+                <span className="detail-tile-label">Last Updated</span>
+                <span className="detail-tile-value">
+                  {formatDateTime(selectedProduct.updatedAt)}
+                </span>
+              </div>
+            </div>
+
+            <div className="modal-actions" style={{ marginTop: "20px" }}>
+              <button
+                type="button"
+                className="cancel-btn"
+                onClick={() => setIsDetailsOpen(false)}
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* ================= MODAL 1: RESTOCK PRODUCT ================= */}
       {isRestockOpen && selectedProduct && (
         <div className="modal-overlay" onClick={() => setIsRestockOpen(false)}>
@@ -654,7 +905,6 @@ export default function InventoryExpenseManager() {
                 </div>
               </div>
 
-              {/* ✨ NEW: Type Selector Toggle Row Field */}
               <div className="form-group mt-4">
                 <label>Restock Unit Type *</label>
                 <select
@@ -726,7 +976,7 @@ export default function InventoryExpenseManager() {
                 <button
                   type="submit"
                   className="confirm-btn"
-                  disabled={isSaving} // Blocks duplicate click submissions
+                  disabled={isSaving}
                 >
                   {isSaving ? "Restocking..." : "Confirm Restock"}
                 </button>
@@ -736,7 +986,6 @@ export default function InventoryExpenseManager() {
         </div>
       )}
 
-      {/* ================= MODAL 2: EDIT PRODUCT DETAILS ================= */}
       {/* ================= MODAL 2: EDIT PRODUCT DETAILS ================= */}
       {isEditOpen && selectedProduct && (
         <div className="modal-overlay" onClick={() => setIsEditOpen(false)}>
@@ -817,7 +1066,6 @@ export default function InventoryExpenseManager() {
                 </div>
               </div>
 
-              {/* ✨ REVISED: Side-by-side Layout row showcasing Wholesale Pack Configuration */}
               <div className="form-row">
                 <div className="form-group">
                   <label>Wholesale Price per Pack (GHC) *</label>
@@ -1058,7 +1306,7 @@ export default function InventoryExpenseManager() {
               <p className="delete-confirm-text">
                 Are you sure you want to reverse the expense of{" "}
                 <strong>
-                  ${Number(selectedExpense.amount || 0).toFixed(2)}
+                  GHC{Number(selectedExpense.amount || 0).toFixed(2)}
                 </strong>{" "}
                 for <strong>"{selectedExpense.purpose}"</strong>?
               </p>
