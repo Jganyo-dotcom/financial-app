@@ -17,7 +17,7 @@ import {
   Pencil,
   CreditCard,
   Receipt,
-  Search, // Added Search icon
+  Search,
 } from "lucide-react";
 import "../css/CustomerEntry.css";
 
@@ -32,6 +32,9 @@ export default function CustomerEntry() {
   const [isSyncing, setIsSyncing] = useState(false);
   const [isLoadingProducts, setIsLoadingProducts] = useState(true);
   const [toast, setToast] = useState(null);
+
+  // Store Tax Rate from Backend Config
+  const [taxRate, setTaxRate] = useState(0);
 
   // Pencil edit state for Amount Paid
   const [isEditingAmount, setIsEditingAmount] = useState(false);
@@ -74,7 +77,7 @@ export default function CustomerEntry() {
     notes: "",
   });
 
-  // --- Fetch Products from Backend on Mount ---
+  // --- Fetch Products & Tax Rate from Backend on Mount ---
   useEffect(() => {
     const fetchInventoryProducts = async () => {
       setIsLoadingProducts(true);
@@ -92,6 +95,9 @@ export default function CustomerEntry() {
             ? result
             : result.products || result.data || [];
           setProducts(fetchedData);
+          if (result.taxRate !== undefined) {
+            setTaxRate(Number(result.taxRate) || 0);
+          }
         } else {
           showToastNotification(
             result.message || "Failed to load products from database.",
@@ -123,7 +129,7 @@ export default function CustomerEntry() {
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
-  // Filter products based on search term (limits to top 50 to keep UI ultra-fast)
+  // Filter products based on search term
   const filteredProducts = products
     .filter((prod) => {
       const name = (prod.name || prod.title || "").toLowerCase();
@@ -138,16 +144,45 @@ export default function CustomerEntry() {
     setFormData((prev) => ({ ...prev, [name]: value }));
   };
 
-  // Recalculate auto-total helper
-  const updateAutoTotal = (updatedBasket) => {
-    const newTotal = updatedBasket.reduce(
+  // Helper to resolve unit price (handling standard pack vs bulk discount pack)
+  const resolvePackUnitPrice = (productObj, totalPackQty) => {
+    const baseUnitPrice = Number(productObj.unitPrice || productObj.price || 0);
+    const regularPackPrice = Number(
+      productObj.packSellingPrice ||
+        baseUnitPrice * Number(productObj.unitsPerPack || 1),
+    );
+
+    const hasDiscountThreshold =
+      productObj.discountCount !== null &&
+      productObj.discountCount !== undefined &&
+      Number(productObj.discountCount) > 0;
+
+    const qualifiesForDiscount =
+      hasDiscountThreshold &&
+      totalPackQty >= Number(productObj.discountCount) &&
+      Number(productObj.discountPackSellingPrice) > 0;
+
+    return {
+      unitPrice: qualifiesForDiscount
+        ? Number(productObj.discountPackSellingPrice)
+        : regularPackPrice,
+      isBulkDiscounted: qualifiesForDiscount,
+    };
+  };
+
+  // Recalculate auto-total helper (includes Tax)
+  const updateAutoTotal = (updatedBasket, activeTaxRate = taxRate) => {
+    const subtotal = updatedBasket.reduce(
       (sum, item) => sum + item.qty * item.unitPrice,
       0,
     );
+    const taxAmt = (subtotal * activeTaxRate) / 100;
+    const grandTotal = subtotal + taxAmt;
+
     if (!isEditingAmount) {
       setFormData((prev) => ({
         ...prev,
-        amountSpent: newTotal ? newTotal.toFixed(2) : "",
+        amountSpent: updatedBasket.length > 0 ? grandTotal.toFixed(2) : "",
       }));
     }
   };
@@ -163,40 +198,39 @@ export default function CustomerEntry() {
 
     const productId = selectedItem._id || selectedItem.id;
     const qtyInt = parseInt(quantity, 10) || 1;
+    const baseName = selectedItem.name || selectedItem.title || "Product";
 
-    // 1. Grab prices from your database schema fields
-    const baseUnitPrice = Number(
-      selectedItem.unitPrice || selectedItem.price || 0,
-    );
-
-    // 🔄 FIX: Force the system to use the explicit wholesale pack price from the DB
-    let finalPricePerUnit = baseUnitPrice;
-
-    if (saleType === "Pack") {
-      // Uses packSellingPrice directly. If it's missing, fall back to calculated retail pack cost
-      finalPricePerUnit = Number(
-        selectedItem.packSellingPrice ||
-          baseUnitPrice * Number(selectedItem.unitsPerPack || 1),
-      );
-    }
-
-    // 2. Setup clean display names for your basket chips
-    const displayName =
-      saleType === "Pack"
-        ? `${selectedItem.name || selectedItem.title || "Product"} (Pack)`
-        : selectedItem.name || selectedItem.title || "Product";
-
-    // Unique local ID so piece items and pack items don't merge into one row
     const basketItemId = `${productId}-${saleType}`;
     let updatedBasket = [...basket];
     const existingIndex = basket.findIndex(
       (i) => i.basketItemId === basketItemId,
     );
 
+    const combinedQty =
+      existingIndex > -1 ? updatedBasket[existingIndex].qty + qtyInt : qtyInt;
+
+    let finalPricePerUnit = Number(
+      selectedItem.unitPrice || selectedItem.price || 0,
+    );
+    let displayName = baseName;
+
+    if (saleType === "Pack") {
+      const { unitPrice, isBulkDiscounted } = resolvePackUnitPrice(
+        selectedItem,
+        combinedQty,
+      );
+      finalPricePerUnit = unitPrice;
+      displayName = isBulkDiscounted
+        ? `${baseName} (Pack • Bulk Discount)`
+        : `${baseName} (Pack)`;
+    }
+
     if (existingIndex > -1) {
       updatedBasket[existingIndex] = {
         ...updatedBasket[existingIndex],
-        qty: updatedBasket[existingIndex].qty + qtyInt,
+        name: displayName,
+        qty: combinedQty,
+        unitPrice: finalPricePerUnit,
       };
     } else {
       updatedBasket.push({
@@ -205,7 +239,7 @@ export default function CustomerEntry() {
         product: productId,
         name: displayName,
         qty: qtyInt,
-        unitPrice: finalPricePerUnit, // ✨ This will now be your exact GH₵45.00 wholesale pack price!
+        unitPrice: finalPricePerUnit,
         saleType: saleType,
       });
     }
@@ -234,13 +268,17 @@ export default function CustomerEntry() {
     setTimeout(() => setToast(null), 3500);
   };
 
-  // Calculations for current form entry
-  const currentBasketTotal = basket.reduce(
+  // Calculations for current form entry (Subtotal + Tax = Grand Total)
+  const currentBasketSubtotal = basket.reduce(
     (sum, item) => sum + item.qty * item.unitPrice,
     0,
   );
+  const currentTaxAmount = (currentBasketSubtotal * taxRate) / 100;
+  const currentBasketTotal = currentBasketSubtotal + currentTaxAmount;
+
   const currentAmountPaid = parseFloat(formData.amountSpent || 0);
-  const currentBalance = currentBasketTotal - currentAmountPaid;
+  const rawBalance = currentBasketTotal - currentAmountPaid;
+  const currentBalance = Math.abs(rawBalance) < 0.01 ? 0 : rawBalance;
 
   // Add Customer to Queue
   const handleAddToStage = (e) => {
@@ -259,6 +297,9 @@ export default function CustomerEntry() {
       id: `CUST-${Math.floor(1000 + Math.random() * 9000)}`,
       ...formData,
       items: basket,
+      subtotal: parseFloat(currentBasketSubtotal.toFixed(2)),
+      taxRate: taxRate,
+      taxAmount: parseFloat(currentTaxAmount.toFixed(2)),
       amountSpent: currentAmountPaid,
       totalAmount: parseFloat(currentBasketTotal.toFixed(2)),
       amountOwe: currentBalance > 0 ? parseFloat(currentBalance.toFixed(2)) : 0,
@@ -479,7 +520,6 @@ export default function CustomerEntry() {
               <ShoppingBag size={15} /> Select Purchased Items
             </label>
             <div className="vault-picker-row">
-              {/* Custom Searchable Dropdown */}
               <div
                 className="searchable-dropdown-container"
                 ref={dropdownRef}
@@ -622,7 +662,6 @@ export default function CustomerEntry() {
                 />
               </div>
 
-              {/* ✨ NEW: Drop this Unit/Pack Selection Type Box here */}
               <div className="qty-input-wrapper" style={{ minWidth: "100px" }}>
                 <label className="sub-label">Type:</label>
                 <select
@@ -668,9 +707,19 @@ export default function CustomerEntry() {
             )}
           </div>
 
-          {/* Transaction Financial Summary Badge */}
+          {/* Transaction Financial Summary Badge (Subtotal + Tax = Total Bill) */}
           {basket.length > 0 && (
-            <div className="payment-summary-bar">
+            <div
+              className="payment-summary-bar"
+              style={{ flexWrap: "wrap", gap: "12px" }}
+            >
+              <div>
+                Subtotal: <strong>GH₵{currentBasketSubtotal.toFixed(2)}</strong>
+              </div>
+              <div>
+                Tax ({taxRate}%):{" "}
+                <strong>GH₵{currentTaxAmount.toFixed(2)}</strong>
+              </div>
               <div>
                 Total Bill: <strong>GH₵{currentBasketTotal.toFixed(2)}</strong>
               </div>
@@ -902,7 +951,10 @@ export default function CustomerEntry() {
                       <span className="tag-badge">{cust.paymentMethod}</span>
                     </td>
                     <td className="amount-cell">
-                      <div>Total: GH₵{(cust.totalAmount || 0).toFixed(2)}</div>
+                      <div>
+                        Total (incl. {cust.taxRate ?? taxRate}% tax): GH₵
+                        {(cust.totalAmount || 0).toFixed(2)}
+                      </div>
                       <div>
                         Paid: <strong>GH₵{cust.amountSpent.toFixed(2)}</strong>
                       </div>

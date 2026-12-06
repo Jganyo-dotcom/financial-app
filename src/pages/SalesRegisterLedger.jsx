@@ -20,13 +20,13 @@ import {
   DollarSign,
   FileSpreadsheet,
   Loader2,
-  ArrowRight,
   Sparkles,
   Mail,
   RefreshCw,
 } from "lucide-react";
 import "../css/SalesRegisterLedger.css";
 import { API_BASE_URL } from "../components/apiEnpoint";
+import toast from "react-hot-toast";
 
 export default function SalesRegisterLedger() {
   // Navigation Tabs: 'ledger' | 'customers' | 'debtors'
@@ -38,6 +38,12 @@ export default function SalesRegisterLedger() {
   const [transactions, setTransactions] = useState([]);
   const [customers, setCustomers] = useState([]);
   const [debtors, setDebtors] = useState([]);
+  const [receiptMeta, setReceiptMeta] = useState({
+    storeName: "Our Store",
+    taxRate: 0,
+    currency: "GHS (₵)",
+    receiptMessage: "Thank you for buying from us",
+  });
 
   // Loading States
   const [isTxLoading, setIsTxLoading] = useState(false);
@@ -105,6 +111,10 @@ export default function SalesRegisterLedger() {
           : [];
       setTransactions(txList);
       setTotalPages(data.pagination?.totalPages || 1);
+
+      if (data.receiptMeta) {
+        setReceiptMeta((prev) => ({ ...prev, ...data.receiptMeta }));
+      }
     } catch (error) {
       console.error("Error fetching transactions:", error);
       setTransactions([]);
@@ -185,7 +195,6 @@ export default function SalesRegisterLedger() {
   const safeCustomers = Array.isArray(customers) ? customers : [];
   const safeDebtors = Array.isArray(debtors) ? debtors : [];
 
-  // Filter customers based on search term (Name or Phone)
   const filteredCustomers = safeCustomers.filter((c) => {
     const name = (c.fullName || c.customerName || "").toLowerCase();
     const phone = (c.phone || "").toLowerCase();
@@ -193,7 +202,6 @@ export default function SalesRegisterLedger() {
     return name.includes(query) || phone.includes(query);
   });
 
-  // Customer Pagination Calculations
   const totalCustomerPages = Math.max(
     1,
     Math.ceil(filteredCustomers.length / customerItemsPerPage),
@@ -341,6 +349,20 @@ export default function SalesRegisterLedger() {
       ? parsedRepaymentInput - currentDebtorOwing
       : 0;
 
+  // --- RECEIPT DRAWER TAX & OWING CALCULATIONS ---
+  const txSubtotal = selectedTx ? Number(selectedTx.totalAmount) || 0 : 0;
+  const txTaxRate = Number(receiptMeta.taxRate) || 0;
+  const txTaxAmount = (txSubtotal * txTaxRate) / 100;
+  const txGrandTotal = txSubtotal + txTaxAmount;
+  const txAmountPaid = selectedTx ? Number(selectedTx.amountPaid) || 0 : 0;
+  const txRawBalance =
+    txGrandTotal > txAmountPaid ? txGrandTotal - txAmountPaid : 0;
+  const txIsOwing =
+    selectedTx &&
+    (selectedTx.paymentStatus || selectedTx.status) !== "Paid" &&
+    txRawBalance > 0;
+  const txAmountOwe = txIsOwing ? txRawBalance : 0;
+
   return (
     <div className="sales-ledger-page">
       {/* Page Header */}
@@ -357,16 +379,6 @@ export default function SalesRegisterLedger() {
         </div>
 
         <div className="header-actions">
-          {/* <button
-            type="button"
-            className="excel-export-btn"
-            disabled={isTxLoading}
-            onClick={() =>
-              exportToExcel(safeTransactions, "Sales_Transactions")
-            }
-          >
-            <Download size={16} /> Export to Excel
-          </button> */}
           <button
             type="button"
             className="reconcile-trigger-btn"
@@ -906,7 +918,7 @@ export default function SalesRegisterLedger() {
               <div className="drawer-title">
                 <Receipt size={20} className="title-icon" />
                 <div>
-                  <h3>Receipt Details</h3>
+                  <h3>{receiptMeta.storeName} — Receipt Details</h3>
                   <span className="drawer-sub">
                     #{selectedTx._id || selectedTx.id}
                   </span>
@@ -976,33 +988,50 @@ export default function SalesRegisterLedger() {
 
               <div className="receipt-summary-box">
                 <div className="summary-row">
-                  <span>Total Amount</span>
-                  <span>GH₵{(selectedTx.totalAmount || 0).toFixed(2)}</span>
+                  <span>Subtotal</span>
+                  <span>GH₵{txSubtotal.toFixed(2)}</span>
+                </div>
+                <div className="summary-row">
+                  <span>Tax ({txTaxRate}%)</span>
+                  <span>GH₵{txTaxAmount.toFixed(2)}</span>
+                </div>
+                <div className="summary-row">
+                  <span>Total Amount (with Tax)</span>
+                  <span>GH₵{txGrandTotal.toFixed(2)}</span>
                 </div>
                 <div className="summary-row">
                   <span>Amount Paid</span>
                   <span className="green-text">
-                    GH₵{(selectedTx.amountPaid || 0).toFixed(2)}
+                    GH₵{txAmountPaid.toFixed(2)}
                   </span>
                 </div>
-                <div className="summary-row total-row">
-                  <span>Balance / Owing</span>
-                  <span
-                    className={
-                      (selectedTx.amountOwe || selectedTx.amountOwing || 0) > 0
-                        ? "red-text"
-                        : ""
-                    }
-                  >
-                    GH₵
-                    {(
-                      selectedTx.amountOwe ??
-                      selectedTx.amountOwing ??
-                      0
-                    ).toFixed(2)}
-                  </span>
-                </div>
+                {txIsOwing ? (
+                  <div className="summary-row total-row">
+                    <span>Owing</span>
+                    <span className="red-text">
+                      GH₵{txAmountOwe.toFixed(2)}
+                    </span>
+                  </div>
+                ) : (
+                  <div className="summary-row total-row">
+                    <span>Payment Status</span>
+                    <span className="green-text">Paid in Full</span>
+                  </div>
+                )}
               </div>
+
+              {receiptMeta.receiptMessage && (
+                <p
+                  style={{
+                    marginTop: "14px",
+                    fontSize: "0.85rem",
+                    color: "#64748b",
+                    textAlign: "center",
+                  }}
+                >
+                  {receiptMeta.receiptMessage}
+                </p>
+              )}
             </div>
 
             <div
@@ -1013,7 +1042,6 @@ export default function SalesRegisterLedger() {
                 justifyContent: "space-between",
               }}
             >
-              {/* Option A: Browser Print Execution */}
               <button
                 type="button"
                 className="print-btn"
@@ -1024,7 +1052,6 @@ export default function SalesRegisterLedger() {
                 <Printer size={16} /> Print Receipt Copy
               </button>
 
-              {/* Option B: Direct Backend Email Despatch */}
               <button
                 type="button"
                 className="send-email-btn"
@@ -1057,14 +1084,14 @@ export default function SalesRegisterLedger() {
                 onClick={async () => {
                   setIsSendingEmail(true);
                   try {
-                    const token = localStorage.getItem("token");
+                    const authToken = localStorage.getItem("token");
                     const response = await fetch(
                       `${API_BASE_URL}/api/customer/${selectedTx._id}/send-receipt`,
                       {
                         method: "POST",
                         headers: {
                           "Content-Type": "application/json",
-                          Authorization: `Bearer ${token}`,
+                          Authorization: `Bearer ${authToken}`,
                         },
                       },
                     );
@@ -1369,7 +1396,7 @@ export default function SalesRegisterLedger() {
         </div>
       )}
 
-      {/* RECORD DEBT REPAYMENT MODAL (WITH REAL-TIME KEYPRESS CALCULATION) */}
+      {/* RECORD DEBT REPAYMENT MODAL */}
       {selectedDebtor && (
         <div
           className="receipt-overlay"
@@ -1452,7 +1479,6 @@ export default function SalesRegisterLedger() {
             </div>
 
             <form onSubmit={handleDebtPayment}>
-              {/* Input Repayment Amount */}
               <div style={{ marginBottom: "18px" }}>
                 <label
                   style={{
@@ -1486,7 +1512,6 @@ export default function SalesRegisterLedger() {
                 />
               </div>
 
-              {/* REAL-TIME CALCULATION BOARD */}
               <div
                 style={{
                   backgroundColor: "#f8fafc",
@@ -1558,7 +1583,6 @@ export default function SalesRegisterLedger() {
                   </span>
                 </div>
 
-                {/* Overpayment Notice */}
                 {overpaidCalc > 0 && (
                   <div
                     style={{
@@ -1579,7 +1603,6 @@ export default function SalesRegisterLedger() {
                 )}
               </div>
 
-              {/* Action Buttons */}
               <div style={{ display: "flex", gap: "12px" }}>
                 <button
                   type="button"
