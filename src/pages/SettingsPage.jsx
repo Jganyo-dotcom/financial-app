@@ -10,6 +10,7 @@ import {
   Users,
   Trash2,
   Loader2,
+  Tag,
 } from "lucide-react";
 import "../css/SettingsPage.css";
 import { API_BASE_URL } from "../components/apiEnpoint";
@@ -62,6 +63,9 @@ export const SettingsPage = () => {
     companyRef: "",
   });
 
+  // Product Bulk Discount Rules State (Admin Only)
+  const [productDiscounts, setProductDiscounts] = useState([]);
+
   // Fetch initial data from backend API
   useEffect(() => {
     const fetchSettingsData = async () => {
@@ -89,7 +93,7 @@ export const SettingsPage = () => {
         if (isAdmin) {
           const [empRes, bizRes] = await Promise.all([
             fetch(`${API_BASE_URL}/api/auth/all-employees`, { headers }),
-            fetch(`${API_BASE_URL}/api/auth/business-settings`, { headers }), // Fixed missing slash in endpoint URL
+            fetch(`${API_BASE_URL}/api/auth/business-settings`, { headers }),
           ]);
 
           if (empRes.ok) {
@@ -105,7 +109,6 @@ export const SettingsPage = () => {
 
           if (bizRes.ok) {
             const bizData = await bizRes.json();
-            // Handle nested objects safely (e.g. { settings: {...} } or raw object)
             const payload = bizData.settings || bizData.business || bizData;
 
             setBusiness({
@@ -117,6 +120,20 @@ export const SettingsPage = () => {
                 payload.receiptMessage || payload.receipt_footer || "",
               companyRef: payload.companyRef || payload.company_code || "",
             });
+
+            // Auto-populate product discount rules
+            if (Array.isArray(bizData.products)) {
+              setProductDiscounts(
+                bizData.products.map((p) => ({
+                  productId: p.productId,
+                  name: p.name,
+                  sku: p.sku || "",
+                  packSellingPrice: p.packSellingPrice ?? 0,
+                  discountPackSellingPrice: p.discountPackSellingPrice ?? 0,
+                  discountCount: p.discountCount ?? 0,
+                })),
+              );
+            }
           }
         }
       } catch (error) {
@@ -261,12 +278,32 @@ export const SettingsPage = () => {
     }
   };
 
+  // Update individual product discount fields in state
+  const handleProductDiscountChange = (productId, field, value) => {
+    setProductDiscounts((prev) =>
+      prev.map((item) =>
+        item.productId === productId ? { ...item, [field]: value } : item,
+      ),
+    );
+  };
+
+  // Save Business Configuration + Product Bulk Discounts
   const handleBusinessSave = async (e) => {
     e.preventDefault();
     if (submitting) return;
     setSubmitting(true);
 
     try {
+      const payload = {
+        ...business,
+        taxRate: Number(business.taxRate) || 0,
+        products: productDiscounts.map((item) => ({
+          productId: item.productId,
+          discountCount: Number(item.discountCount) || 0,
+          discountPackSellingPrice: Number(item.discountPackSellingPrice) || 0,
+        })),
+      };
+
       const response = await fetch(
         `${API_BASE_URL}/api/auth/business-settings`,
         {
@@ -275,7 +312,7 @@ export const SettingsPage = () => {
             "Content-Type": "application/json",
             Authorization: `Bearer ${localStorage.getItem("token")}`,
           },
-          body: JSON.stringify(business),
+          body: JSON.stringify(payload),
         },
       );
 
@@ -283,7 +320,7 @@ export const SettingsPage = () => {
       if (!response.ok)
         throw new Error(data.message || "Failed to save business settings");
 
-      toast.success("Business settings saved successfully!");
+      toast.success("Settings & product discounts saved successfully!");
     } catch (err) {
       toast.error(err.message || "Error saving configuration.");
     } finally {
@@ -341,6 +378,13 @@ export const SettingsPage = () => {
               className={`tab-btn ${activeTab === "business" ? "active" : ""}`}
             >
               <Store className="w-4 h-4" /> Business Config
+            </button>
+
+            <button
+              onClick={() => setActiveTab("discounts")}
+              className={`tab-btn ${activeTab === "discounts" ? "active" : ""}`}
+            >
+              <Tag className="w-4 h-4" /> Bulk Discounts
             </button>
           </>
         )}
@@ -772,6 +816,120 @@ export const SettingsPage = () => {
               )}
               Save Business Configuration
             </button>
+          </form>
+        )}
+
+        {/* TAB 5: PRODUCT BULK DISCOUNTS (STORE ADMIN ONLY) */}
+        {activeTab === "discounts" && isAdmin && (
+          <form onSubmit={handleBusinessSave} className="settings-card">
+            <div className="flex items-center justify-between mb-4">
+              <div>
+                <h2 className="card-title">Product Bulk Pack Discounts</h2>
+                <p className="card-subtitle">
+                  Set the minimum pack count required to trigger the discounted
+                  pack price for each product.
+                </p>
+              </div>
+              <span className="badge-count">
+                <Tag className="w-3.5 h-3.5" /> {productDiscounts.length}{" "}
+                Products
+              </span>
+            </div>
+
+            <div className="table-responsive">
+              <table className="staff-table">
+                <thead>
+                  <tr>
+                    <th>Product Name</th>
+                    <th>Standard Pack Price</th>
+                    <th>Min. Packs (Discount Count)</th>
+                    <th>Discounted Pack Price</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {productDiscounts.length > 0 ? (
+                    productDiscounts.map((item) => (
+                      <tr key={item.productId}>
+                        <td className="font-semibold">
+                          {item.name}
+                          {item.sku && (
+                            <span
+                              style={{
+                                display: "block",
+                                fontSize: "0.75rem",
+                                color: "var(--text-muted)",
+                              }}
+                            >
+                              {item.sku}
+                            </span>
+                          )}
+                        </td>
+                        <td>{Number(item.packSellingPrice).toFixed(2)}</td>
+                        <td>
+                          <input
+                            type="number"
+                            min="0"
+                            value={item.discountCount}
+                            onChange={(e) =>
+                              handleProductDiscountChange(
+                                item.productId,
+                                "discountCount",
+                                e.target.value,
+                              )
+                            }
+                            className="form-input"
+                            style={{ maxWidth: "130px" }}
+                            placeholder="e.g. 5"
+                          />
+                        </td>
+                        <td>
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            value={item.discountPackSellingPrice}
+                            onChange={(e) =>
+                              handleProductDiscountChange(
+                                item.productId,
+                                "discountPackSellingPrice",
+                                e.target.value,
+                              )
+                            }
+                            className="form-input"
+                            style={{ maxWidth: "150px" }}
+                            placeholder="e.g. 70.00"
+                          />
+                        </td>
+                      </tr>
+                    ))
+                  ) : (
+                    <tr>
+                      <td
+                        colSpan="4"
+                        style={{ textAlign: "center", padding: "1rem" }}
+                      >
+                        No products available to configure.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            <div style={{ marginTop: "1.25rem" }}>
+              <button
+                type="submit"
+                className="btn-primary"
+                disabled={submitting}
+              >
+                {submitting ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Save className="w-4 h-4" />
+                )}
+                Save Discount Rules
+              </button>
+            </div>
           </form>
         )}
       </div>

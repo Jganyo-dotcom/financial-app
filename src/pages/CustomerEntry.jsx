@@ -28,7 +28,7 @@ export default function CustomerEntry() {
 
   // --- State Management ---
   const [showAdvanced, setShowAdvanced] = useState(false);
-  const [saleType, setSaleType] = useState("Piece"); // Supports "Piece" or "Pack"
+  const [saleType, setSaleType] = useState("Pack"); // Supports "Piece" or "Pack"
   const [isSyncing, setIsSyncing] = useState(false);
   const [isLoadingProducts, setIsLoadingProducts] = useState(true);
   const [toast, setToast] = useState(null);
@@ -217,7 +217,7 @@ export default function CustomerEntry() {
     setSelectedProductId("");
     setProductSearchTerm("");
     setQuantity(1);
-    setSaleType("Piece");
+    setSaleType("Pack");
     setIsProductDropdownOpen(false);
   };
 
@@ -631,8 +631,8 @@ export default function CustomerEntry() {
                   className="qty-input"
                   style={{ cursor: "pointer", width: "100%" }}
                 >
-                  <option value="Piece">Piece (Single)</option>
                   <option value="Pack">Pack (Bulk)</option>
+                  <option value="Piece">Piece (Single)</option>
                 </select>
               </div>
 

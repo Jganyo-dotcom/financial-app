@@ -32,6 +32,7 @@ export default function BulkInventory() {
     costPerPack: "",
     sellingPricePerUnit: "",
     sellingPricePerPack: "",
+    sellingPricePerPackDiscount: "",
   });
 
   // Staged Batch List
@@ -52,17 +53,23 @@ export default function BulkInventory() {
   const costPerPack = parseFloat(formData.costPerPack) || 0;
   const sellingPricePerUnit = parseFloat(formData.sellingPricePerUnit) || 0;
   const sellingPricePerPack = parseFloat(formData.sellingPricePerPack) || 0;
+  const sellingPricePerPackDiscount =
+    parseFloat(formData.sellingPricePerPackDiscount) || 0;
 
   const totalUnits = packCount * unitsPerPack;
   const totalCost = packCount * costPerPack;
   const unitCost = unitsPerPack > 0 ? costPerPack / unitsPerPack : 0;
 
-  // Revenue based on whole packs wholesale
+  // Standard Wholesale Revenue & Profit
   const totalRevenue = packCount * sellingPricePerPack;
   const totalProfit = totalRevenue - totalCost;
   const profitMargin =
     totalRevenue > 0 ? (totalProfit / totalRevenue) * 100 : 0;
   const markupPercent = totalCost > 0 ? (totalProfit / totalCost) * 100 : 0;
+
+  // Discounted Bulk Pack Revenue & Profit (if entered)
+  const totalDiscountRevenue = packCount * sellingPricePerPackDiscount;
+  const totalDiscountProfit = totalDiscountRevenue - totalCost;
 
   // Margin Status Helper
   const getMarginHealth = (margin) => {
@@ -93,7 +100,18 @@ export default function BulkInventory() {
     ) {
       triggerNotification(
         "error",
-        "Please fill in product name, pack count, cost price, and wholesale pack price.",
+        "Please fill in product name, pack count, cost price, and standard pack price.",
+      );
+      return;
+    }
+
+    if (
+      sellingPricePerPackDiscount > 0 &&
+      sellingPricePerPackDiscount >= sellingPricePerPack
+    ) {
+      triggerNotification(
+        "error",
+        "Discounted pack price should be lower than the standard pack price.",
       );
       return;
     }
@@ -110,6 +128,7 @@ export default function BulkInventory() {
       unitCost,
       sellingPricePerUnit,
       sellingPricePerPack,
+      sellingPricePerPackDiscount,
       totalCost,
       totalRevenue,
       totalProfit,
@@ -119,7 +138,7 @@ export default function BulkInventory() {
     setStagedItems((prev) => [newItem, ...prev]);
     triggerNotification("success", `Added "${formData.name}" to batch queue.`);
 
-    // Reset Form
+    // Reset Form (including sellingPricePerPackDiscount)
     setFormData({
       name: "",
       sku: "",
@@ -129,6 +148,7 @@ export default function BulkInventory() {
       costPerPack: "",
       sellingPricePerUnit: "",
       sellingPricePerPack: "",
+      sellingPricePerPackDiscount: "",
     });
   };
 
@@ -150,6 +170,10 @@ export default function BulkInventory() {
           unitCostPrice: Number(item.unitCost.toFixed(2)),
           unitSellingPrice: Number(item.sellingPricePerUnit),
           packSellingPrice: Number(item.sellingPricePerPack),
+          discountPackSellingPrice:
+            item.sellingPricePerPackDiscount > 0
+              ? Number(item.sellingPricePerPackDiscount)
+              : null,
           expectedProfit: Number(item.totalProfit.toFixed(2)),
         })),
       };
@@ -373,15 +397,15 @@ export default function BulkInventory() {
               </div>
             </div>
 
-            {/* TWIN PRICE ENTRY FIELDS */}
-            <div className="form-row">
+            {/* THREE-TIER PRICING FIELDS */}
+            <div className="form-row three-col">
               <div className="form-group">
-                <label>Target Selling Price per Unit (GH₵) *</label>
+                <label>Single Unit Price (GH₵) *</label>
                 <input
                   type="number"
                   step="0.01"
                   name="sellingPricePerUnit"
-                  placeholder="e.g. 7.50"
+                  placeholder="e.g. 4.00"
                   value={formData.sellingPricePerUnit}
                   onChange={handleChange}
                   required
@@ -389,15 +413,27 @@ export default function BulkInventory() {
               </div>
 
               <div className="form-group">
-                <label>Wholesale Price per Pack (GH₵) *</label>
+                <label>Standard Pack Price (GH₵) *</label>
                 <input
                   type="number"
                   step="0.01"
                   name="sellingPricePerPack"
-                  placeholder="e.g. 46.00"
+                  placeholder="e.g. 22.00"
                   value={formData.sellingPricePerPack}
                   onChange={handleChange}
                   required
+                />
+              </div>
+
+              <div className="form-group">
+                <label>Bulk Discount Pack Price (GH₵)</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  name="sellingPricePerPackDiscount"
+                  placeholder="e.g. 20.00 (Optional)"
+                  value={formData.sellingPricePerPackDiscount}
+                  onChange={handleChange}
                 />
               </div>
             </div>
@@ -448,7 +484,7 @@ export default function BulkInventory() {
             </div>
 
             <div className="metric-row">
-              <span className="metric-label">Expected Wholesale Revenue:</span>
+              <span className="metric-label">Standard Pack Revenue:</span>
               <span className="metric-val">
                 GH₵
                 {totalRevenue.toLocaleString(undefined, {
@@ -460,7 +496,7 @@ export default function BulkInventory() {
             <div className="divider" />
 
             <div className="metric-row main-profit-row">
-              <span className="metric-label">Est. Net Profit:</span>
+              <span className="metric-label">Est. Net Profit (Standard):</span>
               <span
                 className={`metric-val ${
                   totalProfit >= 0 ? "text-green" : "text-red"
@@ -472,6 +508,26 @@ export default function BulkInventory() {
                 })}
               </span>
             </div>
+
+            {/* Live Bulk Discount Profit Preview */}
+            {sellingPricePerPackDiscount > 0 && (
+              <div className="metric-row">
+                <span className="metric-label">
+                  Est. Profit at Bulk Discount (GH₵
+                  {sellingPricePerPackDiscount.toFixed(2)}/pk):
+                </span>
+                <span
+                  className={`metric-val ${
+                    totalDiscountProfit >= 0 ? "text-green" : "text-red"
+                  }`}
+                >
+                  GH₵
+                  {totalDiscountProfit.toLocaleString(undefined, {
+                    minimumFractionDigits: 2,
+                  })}
+                </span>
+              </div>
+            )}
 
             <div className="profit-bar-container">
               <div className="bar-labels">
@@ -545,7 +601,7 @@ export default function BulkInventory() {
                   <th>Category</th>
                   <th>Packs / Units</th>
                   <th>Total Cost</th>
-                  <th>Retail / Pack Price</th>
+                  <th>Unit / Pack / Bulk Discount</th>
                   <th>Expected Profit</th>
                   <th>Margin</th>
                   <th>Action</th>
@@ -568,6 +624,13 @@ export default function BulkInventory() {
                     <td>
                       GH₵{Number(item.sellingPricePerUnit).toFixed(2)} / GH₵
                       {Number(item.sellingPricePerPack).toFixed(2)}
+                      {item.sellingPricePerPackDiscount > 0 && (
+                        <span className="sku-tag">
+                          {" "}
+                          (Bulk: GH₵
+                          {Number(item.sellingPricePerPackDiscount).toFixed(2)})
+                        </span>
+                      )}
                     </td>
                     <td className="text-green">
                       +GH₵{Number(item.totalProfit).toFixed(2)}
