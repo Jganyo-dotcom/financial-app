@@ -84,6 +84,56 @@ export default function SalesRegisterLedger() {
     countedCash: null,
   });
 
+  // Sale.totalAmount is already tax-inclusive from syncCustomers.
+  // Derive pre-tax subtotal & tax portion without adding tax a second time.
+  const getTxBreakdown = useCallback(
+    (tx) => {
+      if (!tx) {
+        return {
+          subtotal: 0,
+          taxRate: 0,
+          taxAmount: 0,
+          grandTotal: 0,
+          amountPaid: 0,
+          isOwing: false,
+          amountOwe: 0,
+          status: "Paid",
+        };
+      }
+
+      const grandTotal = Number(tx.totalAmount) || 0;
+      const taxRate = Number(tx.taxRate ?? receiptMeta.taxRate) || 0;
+      const subtotal =
+        taxRate > 0 ? grandTotal / (1 + taxRate / 100) : grandTotal;
+      const taxAmount = Math.max(0, grandTotal - subtotal);
+      const amountPaid = Number(tx.amountPaid) || 0;
+
+      const rawBalance = grandTotal - amountPaid;
+      const hasRemainingBalance = rawBalance > 0.01;
+      const rawStatus = tx.paymentStatus || tx.status || "Paid";
+      const isOwing = rawStatus !== "Paid" && hasRemainingBalance;
+      const amountOwe = isOwing ? Number(rawBalance.toFixed(2)) : 0;
+
+      const status = !isOwing
+        ? "Paid"
+        : amountPaid > 0
+          ? "Partially Paid"
+          : "Unpaid";
+
+      return {
+        subtotal,
+        taxRate,
+        taxAmount,
+        grandTotal,
+        amountPaid,
+        isOwing,
+        amountOwe,
+        status,
+      };
+    },
+    [receiptMeta.taxRate],
+  );
+
   // --- API FETCH HANDLERS ---
   const fetchTransactions = useCallback(async () => {
     setIsTxLoading(true);
@@ -349,19 +399,8 @@ export default function SalesRegisterLedger() {
       ? parsedRepaymentInput - currentDebtorOwing
       : 0;
 
-  // --- RECEIPT DRAWER TAX & OWING CALCULATIONS ---
-  const txSubtotal = selectedTx ? Number(selectedTx.totalAmount) || 0 : 0;
-  const txTaxRate = Number(receiptMeta.taxRate) || 0;
-  const txTaxAmount = (txSubtotal * txTaxRate) / 100;
-  const txGrandTotal = txSubtotal + txTaxAmount;
-  const txAmountPaid = selectedTx ? Number(selectedTx.amountPaid) || 0 : 0;
-  const txRawBalance =
-    txGrandTotal > txAmountPaid ? txGrandTotal - txAmountPaid : 0;
-  const txIsOwing =
-    selectedTx &&
-    (selectedTx.paymentStatus || selectedTx.status) !== "Paid" &&
-    txRawBalance > 0;
-  const txAmountOwe = txIsOwing ? txRawBalance : 0;
+  // --- RECEIPT DRAWER BREAKDOWN ---
+  const txBreakdown = getTxBreakdown(selectedTx);
 
   return (
     <div className="sales-ledger-page">
@@ -544,7 +583,7 @@ export default function SalesRegisterLedger() {
                   <th>Time & Receipt #</th>
                   <th>Customer</th>
                   <th>Items Count</th>
-                  <th>Total</th>
+                  <th>Total (Tax Deducted)</th>
                   <th>Paid / Owing</th>
                   <th>Payment Method</th>
                   <th>Status</th>
@@ -581,8 +620,7 @@ export default function SalesRegisterLedger() {
                     const customerName =
                       tx.customer?.fullName || tx.customerName || "Walk-in";
                     const itemCount = tx.items?.length || tx.itemsCount || 0;
-                    const amountOwe = tx.amountOwe ?? tx.amountOwing ?? 0;
-                    const status = tx.paymentStatus || tx.status || "Paid";
+                    const breakdown = getTxBreakdown(tx);
                     const txTime = tx.createdAt
                       ? new Date(tx.createdAt).toLocaleTimeString([], {
                           hour: "2-digit",
@@ -605,15 +643,31 @@ export default function SalesRegisterLedger() {
                           </span>
                         </td>
                         <td className="amount-cell">
-                          GH₵{(tx.totalAmount || 0).toFixed(2)}
+                          <div>GH₵{breakdown.grandTotal.toFixed(2)}</div>
+                          {breakdown.taxRate > 0 && (
+                            <span
+                              style={{
+                                fontSize: "0.75rem",
+                                color: "#64748b",
+                                display: "block",
+                              }}
+                            >
+                              Tax ({breakdown.taxRate}%): GH₵
+                              {breakdown.taxAmount.toFixed(2)} applied
+                            </span>
+                          )}
                         </td>
                         <td>
                           <span className="paid-val">
-                            GH₵{(tx.amountPaid || 0).toFixed(2)}
+                            GH₵{breakdown.amountPaid.toFixed(2)}
                           </span>{" "}
                           /{" "}
-                          <span className="owing-val">
-                            GH₵{amountOwe.toFixed(2)}
+                          <span
+                            className={
+                              breakdown.isOwing ? "owing-val" : "paid-val"
+                            }
+                          >
+                            GH₵{breakdown.amountOwe.toFixed(2)}
                           </span>
                         </td>
                         <td>
@@ -639,14 +693,16 @@ export default function SalesRegisterLedger() {
                         <td>
                           <span
                             className={`status-badge ${
-                              status === "Paid" || status === "Completed"
+                              !breakdown.isOwing ||
+                              breakdown.status === "Paid" ||
+                              breakdown.status === "Completed"
                                 ? "success"
-                                : status === "Partially Paid"
+                                : breakdown.status === "Partially Paid"
                                   ? "warning"
                                   : "danger"
                             }`}
                           >
-                            {status}
+                            {breakdown.status}
                           </span>
                         </td>
                         <td>
@@ -989,33 +1045,35 @@ export default function SalesRegisterLedger() {
               <div className="receipt-summary-box">
                 <div className="summary-row">
                   <span>Subtotal</span>
-                  <span>GH₵{txSubtotal.toFixed(2)}</span>
+                  <span>GH₵{txBreakdown.subtotal.toFixed(2)}</span>
                 </div>
                 <div className="summary-row">
-                  <span>Tax ({txTaxRate}%)</span>
-                  <span>GH₵{txTaxAmount.toFixed(2)}</span>
+                  <span>Tax ({txBreakdown.taxRate}% deducted/included)</span>
+                  <span>GH₵{txBreakdown.taxAmount.toFixed(2)}</span>
                 </div>
                 <div className="summary-row">
-                  <span>Total Amount (with Tax)</span>
-                  <span>GH₵{txGrandTotal.toFixed(2)}</span>
+                  <span>Total Amount (Tax Deducted)</span>
+                  <span>GH₵{txBreakdown.grandTotal.toFixed(2)}</span>
                 </div>
                 <div className="summary-row">
                   <span>Amount Paid</span>
                   <span className="green-text">
-                    GH₵{txAmountPaid.toFixed(2)}
+                    GH₵{txBreakdown.amountPaid.toFixed(2)}
                   </span>
                 </div>
-                {txIsOwing ? (
+                {txBreakdown.isOwing ? (
                   <div className="summary-row total-row">
                     <span>Owing</span>
                     <span className="red-text">
-                      GH₵{txAmountOwe.toFixed(2)}
+                      GH₵{txBreakdown.amountOwe.toFixed(2)}
                     </span>
                   </div>
                 ) : (
                   <div className="summary-row total-row">
                     <span>Payment Status</span>
-                    <span className="green-text">Paid in Full</span>
+                    <span className="green-text">
+                      Paid in Full (Tax Settled)
+                    </span>
                   </div>
                 )}
               </div>
