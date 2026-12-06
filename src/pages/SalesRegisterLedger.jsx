@@ -84,16 +84,16 @@ export default function SalesRegisterLedger() {
     countedCash: null,
   });
 
-  // Sale.totalAmount is already tax-inclusive from syncCustomers.
-  // Derive pre-tax subtotal & tax portion without adding tax a second time.
+  // Does NOT apply or recalculate tax—reads tx.totalAmount directly as recorded at checkout
+  // and derives the included tax portion from the difference between totalAmount and items sum.
   const getTxBreakdown = useCallback(
     (tx) => {
       if (!tx) {
         return {
-          subtotal: 0,
+          itemsSubtotal: 0,
           taxRate: 0,
-          taxAmount: 0,
-          grandTotal: 0,
+          includedTaxAmount: 0,
+          totalAmount: 0,
           amountPaid: 0,
           isOwing: false,
           amountOwe: 0,
@@ -101,14 +101,28 @@ export default function SalesRegisterLedger() {
         };
       }
 
-      const grandTotal = Number(tx.totalAmount) || 0;
+      const totalAmount = Number(tx.totalAmount) || 0;
       const taxRate = Number(tx.taxRate ?? receiptMeta.taxRate) || 0;
-      const subtotal =
-        taxRate > 0 ? grandTotal / (1 + taxRate / 100) : grandTotal;
-      const taxAmount = Math.max(0, grandTotal - subtotal);
-      const amountPaid = Number(tx.amountPaid) || 0;
 
-      const rawBalance = grandTotal - amountPaid;
+      // Sum pre-tax item prices if items are present; otherwise back out from taxRate
+      const hasItems = Array.isArray(tx.items) && tx.items.length > 0;
+      const itemsSubtotal = hasItems
+        ? tx.items.reduce(
+            (sum, it) =>
+              sum + (Number(it.qty) || 0) * (Number(it.unitPrice) || 0),
+            0,
+          )
+        : taxRate > 0
+          ? totalAmount / (1 + taxRate / 100)
+          : totalAmount;
+
+      const includedTaxAmount =
+        totalAmount - itemsSubtotal > 0.009
+          ? Number((totalAmount - itemsSubtotal).toFixed(2))
+          : 0;
+
+      const amountPaid = Number(tx.amountPaid) || 0;
+      const rawBalance = totalAmount - amountPaid;
       const hasRemainingBalance = rawBalance > 0.01;
       const rawStatus = tx.paymentStatus || tx.status || "Paid";
       const isOwing = rawStatus !== "Paid" && hasRemainingBalance;
@@ -121,10 +135,10 @@ export default function SalesRegisterLedger() {
           : "Unpaid";
 
       return {
-        subtotal,
+        itemsSubtotal,
         taxRate,
-        taxAmount,
-        grandTotal,
+        includedTaxAmount,
+        totalAmount,
         amountPaid,
         isOwing,
         amountOwe,
@@ -583,7 +597,7 @@ export default function SalesRegisterLedger() {
                   <th>Time & Receipt #</th>
                   <th>Customer</th>
                   <th>Items Count</th>
-                  <th>Total (Tax Deducted)</th>
+                  <th>Total</th>
                   <th>Paid / Owing</th>
                   <th>Payment Method</th>
                   <th>Status</th>
@@ -643,8 +657,8 @@ export default function SalesRegisterLedger() {
                           </span>
                         </td>
                         <td className="amount-cell">
-                          <div>GH₵{breakdown.grandTotal.toFixed(2)}</div>
-                          {breakdown.taxRate > 0 && (
+                          <div>GH₵{breakdown.totalAmount.toFixed(2)}</div>
+                          {breakdown.includedTaxAmount > 0 && (
                             <span
                               style={{
                                 fontSize: "0.75rem",
@@ -652,8 +666,9 @@ export default function SalesRegisterLedger() {
                                 display: "block",
                               }}
                             >
-                              Tax ({breakdown.taxRate}%): GH₵
-                              {breakdown.taxAmount.toFixed(2)} applied
+                              Includes GH₵
+                              {breakdown.includedTaxAmount.toFixed(2)} tax (
+                              {"T"}%)
                             </span>
                           )}
                         </td>
@@ -1044,16 +1059,16 @@ export default function SalesRegisterLedger() {
 
               <div className="receipt-summary-box">
                 <div className="summary-row">
-                  <span>Subtotal</span>
-                  <span>GH₵{txBreakdown.subtotal.toFixed(2)}</span>
+                  <span>Items Subtotal (Before Tax)</span>
+                  <span>GH₵{txBreakdown.itemsSubtotal.toFixed(2)}</span>
                 </div>
                 <div className="summary-row">
-                  <span>Tax ({txBreakdown.taxRate}% deducted/included)</span>
-                  <span>GH₵{txBreakdown.taxAmount.toFixed(2)}</span>
+                  <span>Tax Included ({"T"}%)</span>
+                  <span>GH₵{txBreakdown.includedTaxAmount.toFixed(2)}</span>
                 </div>
                 <div className="summary-row">
-                  <span>Total Amount (Tax Deducted)</span>
-                  <span>GH₵{txBreakdown.grandTotal.toFixed(2)}</span>
+                  <span>Total Amount (Includes Tax)</span>
+                  <span>GH₵{txBreakdown.totalAmount.toFixed(2)}</span>
                 </div>
                 <div className="summary-row">
                   <span>Amount Paid</span>
@@ -1071,9 +1086,7 @@ export default function SalesRegisterLedger() {
                 ) : (
                   <div className="summary-row total-row">
                     <span>Payment Status</span>
-                    <span className="green-text">
-                      Paid in Full (Tax Settled)
-                    </span>
+                    <span className="green-text">Paid in Full</span>
                   </div>
                 )}
               </div>
